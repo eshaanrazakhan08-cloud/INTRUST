@@ -3,11 +3,75 @@ import re
 from typing import Any
 
 
+def extract_field(text: str, patterns: list[str]) -> str | None:
+    """Extract a field when it is explicitly labelled."""
+    for pattern in patterns:
+        match = re.search(pattern, text, re.IGNORECASE | re.MULTILINE)
+
+        if match:
+            value = match.group(1).strip()
+            value = re.split(r"[\n\r]", value)[0]
+            value = value.strip(" \t,.;")
+
+            if value:
+                return value
+
+    return None
+
+
+def extract_offer_details(text: str) -> dict[str, Any]:
+    """Extract basic internship details from invitation text."""
+
+    company = extract_field(text, [
+        r"(?:company|organization|organisation)\s*[:\-]\s*([^\n]+)",
+        r"(?:at|from)\s+([A-Z][A-Za-z0-9&., ]{1,50})(?=\s+(?:is|are|for|as)\b)",
+    ])
+
+    role = extract_field(text, [
+        r"(?:role|position|job title|internship role)\s*[:\-]\s*([^\n]+)",
+        r"(?:hiring for|position of|internship for)\s+([^\n,.]+)",
+    ])
+
+    recruiter = extract_field(text, [
+        r"(?:recruiter|contact person|hiring manager|HR name)\s*[:\-]\s*([^\n]+)",
+        r"(?:regards|sincerely),?\s*\n\s*([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,3})",
+    ])
+
+    stipend_pattern = (
+        r"(?:₹|rs\.?|inr)\s?[\d,]+"
+        r"(?:\s*(?:per month|/month|monthly|per annum|/year))?"
+    )
+
+    stipends = re.findall(
+        stipend_pattern, text, re.IGNORECASE
+    )
+
+    emails = re.findall(
+        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
+        text
+    )
+
+    urls = re.findall(
+        r"https?://[^\s<>]+",
+        text,
+        re.IGNORECASE
+    )
+
+    return {
+        "company": company,
+        "role": role,
+        "recruiter": recruiter,
+        "stipends": stipends,
+        "emails": emails,
+        "urls": urls,
+    }
+
+
 def analyze_offer(text: str) -> dict[str, Any]:
     """
     Analyze internship offer text for suspicious indicators.
 
-    This is a rule-based baseline, not a definitive fraud detector.
+    Rule-based baseline. Not a definitive fraud detector.
     """
 
     if not isinstance(text, str) or not text.strip():
@@ -91,28 +155,7 @@ def analyze_offer(text: str) -> dict[str, Any]:
                 })
                 break
 
-    # Extract stipend information when present.
-    stipend_pattern = (
-        r"(?:₹|rs\.?|inr)\s?[\d,]+"
-        r"(?:\s*(?:per month|/month|monthly|per annum|/year))?"
-    )
-
-    stipend_matches = re.findall(
-        stipend_pattern, text, re.IGNORECASE
-    )
-
-    # Extract email addresses.
-    emails = re.findall(
-        r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
-        text
-    )
-
-    # Extract URLs.
-    urls = re.findall(
-        r"https?://[^\s<>]+",
-        text,
-        re.IGNORECASE
-    )
+    details = extract_offer_details(text)
 
     risk_score = min(
         100,
@@ -132,14 +175,10 @@ def analyze_offer(text: str) -> dict[str, Any]:
         "risk_score": risk_score,
         "risk_level": risk_level,
         "findings": findings,
-        "extracted_data": {
-            "stipends": stipend_matches,
-            "emails": emails,
-            "urls": urls,
-        },
+        "extracted_data": details,
         "limitations": [
             "This is a preliminary rule-based assessment.",
-            "No finding does not mean an offer is genuine.",
-            "Company and recruiter verification require separate checks.",
+            "Missing information does not establish that an offer is genuine.",
+            "Company and recruiter identities require independent verification.",
         ],
     }
