@@ -40,7 +40,7 @@ def test_combines_findings_from_multiple_modules():
 
     assert result["status"] == "completed"
     assert result["risk_score"] == 45
-    assert result["risk_level"] == "MEDIUM"
+    assert result["risk_level"] == "MODERATE"
     assert len(result["findings"]) == 2
 
 
@@ -84,10 +84,10 @@ def test_duplicate_findings_are_counted_once():
     assert result["findings"][0]["confidence"] == 0.95
 
 
-def test_empty_assessments_return_unknown():
+def test_empty_assessments_return_failed():
     result = aggregate_assessments([])
 
-    assert result["status"] == "unknown"
+    assert result["status"] == "failed"
     assert result["risk_score"] is None
     assert result["risk_level"] == "UNKNOWN"
 
