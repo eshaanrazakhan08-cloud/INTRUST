@@ -1,7 +1,9 @@
-
 fastapi
 uvicorn[standard]
 python-multipart
 supabase
 pydantic-settings
 python-dotenv
+email-validator
+
+-r ../requirements.txt
