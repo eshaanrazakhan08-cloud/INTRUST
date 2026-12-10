@@ -1,6 +1,7 @@
 
 import os
 from pathlib import Path
+from supabase.lib.client_options import SyncClientOptions
 
 from dotenv import load_dotenv
 from supabase import Client, create_client
@@ -13,23 +14,32 @@ SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY")
 
 
-def get_supabase_client(access_token: str) -> Client:
-    """Create a Supabase client using an authenticated user's JWT."""
 
+
+
+def get_supabase_client(access_token: str) -> Client:
     if not SUPABASE_URL or not SUPABASE_PUBLISHABLE_KEY:
         raise RuntimeError("Supabase configuration is missing.")
 
     if not access_token:
         raise ValueError("User access token is required.")
 
-    client = create_client(
-        SUPABASE_URL,
-        SUPABASE_PUBLISHABLE_KEY
+    options = SyncClientOptions(
+        headers={
+            "Authorization": f"Bearer {access_token}"
+        }
     )
 
-    client.postgrest.auth(access_token)
+    client = create_client(
+        SUPABASE_URL,
+        SUPABASE_PUBLISHABLE_KEY,
+        options=options
+    )
 
     return client
+
+
+
 
 def get_supabase_public_client() -> Client:
     """Create a Supabase client for public authentication."""

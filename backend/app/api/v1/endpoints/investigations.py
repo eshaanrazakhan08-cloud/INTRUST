@@ -18,9 +18,25 @@ def get_investigations(current_user: dict = Depends(get_current_user)):
             .execute()
         )
 
+        investigations = response.data or []
+
         return {
-            "total": len(response.data),
-            "investigations": response.data
+            "total": len(investigations),
+            "investigations": [
+                {
+                    "investigation_id": item["id"],
+                    "reference_code": item.get("reference_code"),
+                    "input_type": item["input_type"],
+                    "source_platform": item.get("source_platform"),
+                    "status": item["status"],
+                    "risk_score": item.get("risk_score"),
+                    "risk_level": item.get("risk_level"),
+                    "summary": item.get("summary"),
+                    "evidence_path": item.get("evidence_path"),
+                    "created_at": item["created_at"]
+                }
+                for item in investigations
+            ]
         }
 
     except Exception:
