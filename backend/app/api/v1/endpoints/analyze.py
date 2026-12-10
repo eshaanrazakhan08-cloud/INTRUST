@@ -1,4 +1,5 @@
 
+import logging
 from json import JSONDecodeError
 from pathlib import Path
 
@@ -15,10 +16,11 @@ from backend.app.services.analysis_service import (
 )
 from backend.app.services.investigation_service import save_investigation
 
-
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
-MAX_MULTIPART_OVERHEAD = 1024 * 1024  # 1 MB
+MAX_MULTIPART_OVERHEAD = 1024 * 1024
+MAX_JSON_SIZE = 1024 * 1024
 
 
 def validate_file_signature(
@@ -26,8 +28,6 @@ def validate_file_signature(
     filename: str,
     file_bytes: bytes
 ) -> None:
-    """Verify uploaded file contents against its declared type."""
-
     extension = Path(filename).suffix.lower()
 
     if input_type == "pdf":
@@ -58,6 +58,33 @@ def validate_file_signature(
         raise ValueError("Unsupported file type.")
 
 
+def validate_content_length(request: Request, maximum: int) -> None:
+    content_length = request.headers.get("content-length")
+
+    if content_length is None:
+        return
+
+    try:
+        length = int(content_length)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Content-Length header."
+        )
+
+    if length < 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid Content-Length header."
+        )
+
+    if length > maximum:
+        raise HTTPException(
+            status_code=413,
+            detail="Request exceeds the allowed size."
+        )
+
+
 @router.post(
     "/analyze",
     openapi_extra={
@@ -79,9 +106,11 @@ def validate_file_signature(
                                 "maxLength": 100000
                             },
                             "source_platform": {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             }
-                        }
+                        },
+                        "additionalProperties": False
                     }
                 },
                 "multipart/form-data": {
@@ -98,7 +127,8 @@ def validate_file_signature(
                                 "format": "binary"
                             },
                             "source_platform": {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             }
                         }
                     }
@@ -111,10 +141,16 @@ async def analyze(
     request: Request,
     current_user: dict = Depends(get_current_user)
 ):
-    content_type = request.headers.get("content-type", "")
+    content_type = (
+        request.headers.get("content-type", "")
+        .split(";", 1)[0]
+        .strip()
+        .lower()
+    )
 
-    # Text and URL analysis
-    if content_type.startswith("application/json"):
+    if content_type == "application/json":
+        validate_content_length(request, MAX_JSON_SIZE)
+
         try:
             payload = await request.json()
             data = AnalyzeTextRequest.model_validate(payload)
@@ -138,38 +174,17 @@ async def analyze(
             return result
 
         except ValidationError as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=exc.errors()
-            )
+            raise HTTPException(status_code=422, detail=exc.errors())
         except JSONDecodeError:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid JSON request"
-            )
+            raise HTTPException(status_code=400, detail="Invalid JSON request")
         except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=str(exc)
-            )
+            raise HTTPException(status_code=400, detail=str(exc))
 
-    # Image and PDF uploads
-    elif content_type.startswith("multipart/form-data"):
-
-        content_length = request.headers.get("content-length")
-
-        if content_length:
-            try:
-                if int(content_length) > MAX_FILE_SIZE + MAX_MULTIPART_OVERHEAD:
-                    raise HTTPException(
-                        status_code=413,
-                        detail="Upload request exceeds the allowed size."
-                    )
-            except ValueError:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Invalid Content-Length header."
-                )
+    elif content_type == "multipart/form-data":
+        validate_content_length(
+            request,
+            MAX_FILE_SIZE + MAX_MULTIPART_OVERHEAD
+        )
 
         try:
             form = await request.form(max_files=1, max_fields=2)
@@ -179,14 +194,28 @@ async def analyze(
                 detail="Invalid multipart upload."
             )
 
+        if set(form.keys()) - {"input_type", "file", "source_platform"}:
+            raise HTTPException(
+                status_code=400,
+                detail="Unexpected multipart form field."
+            )
+
         input_type = form.get("input_type")
         uploaded_file = form.get("file")
+        source_platform = form.get("source_platform")
 
-        if input_type not in {"image", "pdf"}:
+        if not isinstance(input_type, str) or input_type not in {"image", "pdf"}:
             raise HTTPException(
                 status_code=400,
                 detail="input_type must be image or pdf"
             )
+
+        if source_platform is not None:
+            if not isinstance(source_platform, str) or not source_platform.strip() or len(source_platform) > 100:
+                raise HTTPException(
+                    status_code=422,
+                    detail="source_platform must contain 1–100 characters."
+                )
 
         if not isinstance(uploaded_file, UploadFile):
             raise HTTPException(
@@ -196,7 +225,6 @@ async def analyze(
 
         try:
             filename = uploaded_file.filename or ""
-
             file_bytes = await uploaded_file.read(MAX_FILE_SIZE + 1)
 
             if len(file_bytes) > MAX_FILE_SIZE:
@@ -205,11 +233,7 @@ async def analyze(
                     detail="File size exceeds the 10 MB limit."
                 )
 
-            validate_file_signature(
-                input_type=input_type,
-                filename=filename,
-                file_bytes=file_bytes
-            )
+            validate_file_signature(input_type, filename, file_bytes)
 
             result = run_file_analysis(
                 input_type=input_type,
@@ -222,7 +246,7 @@ async def analyze(
                 user_id=current_user["id"],
                 result=result,
                 input_type=input_type,
-                source_platform=form.get("source_platform"),
+                source_platform=source_platform,
                 file_bytes=file_bytes,
                 filename=filename
             )
@@ -233,10 +257,7 @@ async def analyze(
             return result
 
         except ValueError as exc:
-            raise HTTPException(
-                status_code=400,
-                detail=str(exc)
-            )
+            raise HTTPException(status_code=400, detail=str(exc))
         finally:
             await uploaded_file.close()
 
