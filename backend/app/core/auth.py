@@ -30,10 +30,7 @@ def get_current_user(
     except HTTPException:
         raise
 
-    except Exception as exc:
-        print("AUTH DEBUG ERROR:", type(exc).__name__)
-        print("AUTH DEBUG MESSAGE:", str(exc))
-
+    except Exception:
         raise HTTPException(
             status_code=401,
             detail="Authentication failed or token expired"
